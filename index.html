@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="styles/style.css" />
+    <title>Pac-Man</title>
+
+    <!-- ===================================================================
+         Началната страница НЕ зарежда рекламния SDK. Играта (game.html)
+         живее в <iframe> и зарежда SDK-то вътре в себе си — затова
+         preroll/interstitial/rewarded покриват само рамката на играта.
+         =================================================================== -->
+
+    <style>
+      body {
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .playArea {
+        display: flex;
+        align-items: flex-start;
+        gap: 16px;
+      }
+
+      /* Рамката на играта: 13×11 тайла по 32px = 416×352 canvas
+         + score ред отгоре. Рекламите се показват само вътре в нея.
+         Без border и с прозрачен фон — изглежда като canvas директно
+         върху страницата, както преди. */
+      #gameFrame {
+        width: 448px;
+        height: 460px;
+        border: 0;
+        background: transparent;
+      }
+
+      .adInfo {
+        max-width: 240px;
+        padding: 12px 14px;
+        background: #14171d;
+        border: 1px solid #2a2f3a;
+        border-radius: 6px;
+        color: #e6ebf2;
+        font: 400 13px/1.5 system-ui, sans-serif;
+      }
+
+      .adInfo h2 {
+        margin: 0 0 8px;
+        font-size: 14px;
+        color: #ffd400;
+      }
+
+      .adInfo ul {
+        margin: 0;
+        padding-left: 16px;
+      }
+
+      .adInfo li + li {
+        margin-top: 6px;
+      }
+    </style>
+  </head>
+
+  <body>
+    <h1>Pac-Man</h1>
+
+    <div class="playArea">
+      <iframe id="gameFrame" src="game.html" title="Pac-Man"></iframe>
+
+      <aside class="adInfo">
+        <h2>Кога излизат реклами</h2>
+        <ul>
+          <li><strong>Preroll</strong> — при зареждане, преди менюто.</li>
+          <li><strong>Interstitial (start)</strong> — при „Играй" от менюто.</li>
+          <li><strong>Interstitial (next)</strong> — между нивата и при „Нова игра".</li>
+          <li><strong>Rewarded</strong> — при Game Over: „Гледай реклама и продължи" (1 път на игра, само ако я изгледаш докрай).</li>
+        </ul>
+        <p style="margin: 8px 0 0; color: #9aa4b2">
+          Всички реклами се показват само в рамката на играта.
+        </p>
+      </aside>
+    </div>
+  </body>
+</html>

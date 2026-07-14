@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="styles/style.css" />
+    <title>Pac-Man</title>
+
+    <!-- ===================================================================
+         H5 Games Ads — Ad Placement API
+
+         SDK-то е заредено ТУК, вътре в страницата на играта. Тя се показва
+         в <iframe> от index.html, затова preroll/interstitial/rewarded
+         покриват само рамката на играта, не цялата страница.
+
+         data-adbreak-test="on"  → mock реклами, никакви заявки към Google.
+                                    МАХНИ ГО за продукция.
+         client=ca-pub-...       → в test mode може да е фиктивен.
+
+         Този <script> е класически (не module) и е в <head>, така че се
+         изпълнява ПРЕДИ Game.js — модулите са deferred. Ако разместиш реда,
+         adBreak() няма да съществува, когато Game.js стартира.
+         =================================================================== -->
+    <script
+      async
+      data-adbreak-test="on"
+      data-ad-frequency-hint="30s"
+      src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-XXXXXXXXXXXXXXXX"
+      crossorigin="anonymous"
+    ></script>
+    <script>
+      window.adsbygoogle = window.adsbygoogle || [];
+      var adBreak = (adConfig = function (o) {
+        adsbygoogle.push(o);
+      });
+    </script>
+
+    <style>
+      /* Вътре в iframe-а: прозрачен фон, за да прозира градиентът на
+         родителската страница — рамката е визуално невидима. */
+      body {
+        background: transparent;
+        height: auto;
+        overflow: hidden;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+      }
+
+      .hud {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        padding: 4px 2px 6px;
+        color: #fff;
+        font: 700 15px/1 Arial, Helvetica, sans-serif;
+      }
+
+      .hud span {
+        color: #ffd400;
+      }
+
+      .stage {
+        position: relative;
+        display: inline-block;
+        line-height: 0;
+      }
+
+      /* Общ стил за екраните върху canvas-а */
+      .screen {
+        position: absolute;
+        inset: 0;
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        background: rgba(0, 0, 0, 0.88);
+        line-height: 1.4;
+        z-index: 2;
+      }
+
+      .logo {
+        margin: 0 0 6px;
+        color: #ffd400;
+        font: 800 40px/1 "Arial Black", Arial, sans-serif;
+        letter-spacing: 0.06em;
+        text-shadow: 0 3px 0 #7a5b00;
+      }
+
+      .screen p,
+      #overlayText,
+      #overlaySub {
+        margin: 0;
+        padding: 0 24px;
+        color: #fff;
+        font: 600 15px/1.4 system-ui, sans-serif;
+        text-align: center;
+      }
+
+      #overlayText {
+        font-size: 26px;
+        letter-spacing: 0.04em;
+      }
+
+      #overlaySub {
+        color: #ffd400;
+      }
+
+      #overlayCountdown {
+        display: none;
+        margin: 0;
+        padding: 4px 12px;
+        border: 1px solid #ffd400;
+        border-radius: 12px;
+        color: #ffd400;
+        font: 600 13px/1.6 system-ui, sans-serif;
+      }
+
+      .hint {
+        color: #9aa4b2 !important;
+        font-weight: 400 !important;
+        font-size: 13px !important;
+      }
+
+      .screen button {
+        min-width: 260px;
+        padding: 11px 18px;
+        border: 0;
+        border-radius: 4px;
+        font: 600 14px/1 system-ui, sans-serif;
+        cursor: pointer;
+      }
+
+      #btnPlay,
+      #btnReward {
+        background: #ffd400;
+        color: #241f00;
+      }
+      #btnPlay:hover:not(:disabled),
+      #btnReward:hover:not(:disabled) {
+        background: #ffe45c;
+      }
+
+      #btnSound,
+      #btnRestart,
+      #btnMenu {
+        background: #2a2f3a;
+        color: #e6ebf2;
+      }
+      #btnSound:hover:not(:disabled),
+      #btnRestart:hover:not(:disabled),
+      #btnMenu:hover:not(:disabled) {
+        background: #38404e;
+      }
+
+      .screen button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .screen button:focus-visible {
+        outline: 2px solid #fff;
+        outline-offset: 2px;
+      }
+
+      /* Loading bar */
+      .barOuter {
+        width: 260px;
+        height: 12px;
+        border: 2px solid #ffd400;
+        border-radius: 8px;
+        overflow: hidden;
+        background: #14171d;
+      }
+
+      #loadBar {
+        width: 0%;
+        height: 100%;
+        background: #ffd400;
+        transition: width 0.15s ease-out;
+      }
+
+      /* „Натисни стрелка" — малък, не блокира нищо */
+      #readyHint {
+        position: absolute;
+        left: 50%;
+        bottom: 10px;
+        transform: translateX(-50%);
+        display: none;
+        padding: 6px 12px;
+        border-radius: 4px;
+        background: rgba(0, 0, 0, 0.75);
+        color: #ffd400;
+        font: 600 13px/1 system-ui, sans-serif;
+        z-index: 1;
+        animation: blink 1.1s step-end infinite;
+      }
+
+      @keyframes blink {
+        50% {
+          opacity: 0.35;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <div>
+      <div class="hud">
+        <p>Score <span id="scoreNumber">0</span></p>
+        <p>Level <span id="levelNumber">1</span></p>
+        <p>Best <span id="bestNumber">0</span></p>
+      </div>
+
+      <div class="stage">
+        <canvas id="gameCanvas"></canvas>
+
+        <div id="screenLoading" class="screen">
+          <h2 class="logo">PAC-MAN</h2>
+          <div class="barOuter"><div id="loadBar"></div></div>
+          <p id="loadPct">0%</p>
+        </div>
+
+        <div id="screenMenu" class="screen">
+          <h2 class="logo">PAC-MAN</h2>
+          <button id="btnPlay">▶ Играй</button>
+          <button id="btnSound">🔊 Звук: Вкл</button>
+          <p class="hint">Стрелките местят · 5 нива · пази се от червените духове</p>
+        </div>
+
+        <div id="overlay" class="screen">
+          <p id="overlayText"></p>
+          <p id="overlaySub"></p>
+          <p id="overlayCountdown"></p>
+          <button id="btnReward">▶ Гледай реклама и продължи</button>
+          <button id="btnRestart">Нова игра</button>
+          <button id="btnMenu">Меню</button>
+        </div>
+
+        <div id="readyHint">Натисни стрелка за старт</div>
+      </div>
+    </div>
+
+    <script src="src/Game.js" type="module"></script>
+  </body>
+</html>
