@@ -143,7 +143,49 @@
         background: #ffe45c;
       }
 
+      /* Инфо екран за рекламите */
+      #screenInfo {
+        justify-content: flex-start;
+        padding: 14px 0 12px;
+        gap: 8px;
+      }
+
+      .infoBody {
+        overflow-y: auto;
+        max-width: 400px;
+        padding: 0 18px;
+        color: #e6ebf2;
+        font: 400 12.5px/1.5 system-ui, sans-serif;
+        text-align: left;
+      }
+
+      .infoBody h3 {
+        margin: 8px 0 4px;
+        color: #ffd400;
+        font-size: 13px;
+      }
+
+      .infoBody ul {
+        margin: 0 0 6px;
+        padding-left: 16px;
+      }
+
+      .infoBody li + li {
+        margin-top: 4px;
+      }
+
+      .infoBody .hint {
+        padding: 0;
+        text-align: left;
+      }
+
+      #btnInfoBack {
+        min-width: 160px !important;
+      }
+
       #btnSound,
+      #btnInfo,
+      #btnInfoBack,
       #btnRestart,
       #btnMenu {
         background: #2a2f3a;
@@ -226,7 +268,30 @@
           <h2 class="logo">PAC-MAN</h2>
           <button id="btnPlay">▶ Играй</button>
           <button id="btnSound">🔊 Звук: Вкл</button>
+          <button id="btnInfo">ℹ️ Как работят рекламите</button>
           <p class="hint">Стрелките местят · 5 нива · пази се от червените духове</p>
+        </div>
+
+        <div id="screenInfo" class="screen">
+          <div class="infoBody">
+            <h3>Кога излиза реклама</h3>
+            <ul>
+              <li><strong>При зареждане</strong> — една реклама преди менюто (preroll).</li>
+              <li><strong>При „Играй"</strong> — кратка реклама преди първото ниво.</li>
+              <li><strong>Между нивата</strong> — след „Ниво X завършено!" тече брояч „Реклама след 5…", после рекламата.</li>
+              <li><strong>При „Нова игра"</strong> — една реклама преди чистата дъска.</li>
+              <li><strong>При Game Over</strong> — по избор: „Гледай реклама и продължи" те връща в играта със запазени точки. Работи 1 път на игра и само ако изгледаш рекламата <strong>докрай</strong> — затвориш ли я по-рано, няма продължаване.</li>
+            </ul>
+            <h3>Правила</h3>
+            <ul>
+              <li>По време на реклама играта е на пауза и звукът е спрян.</li>
+              <li>Рекламите се показват само в рамката на играта.</li>
+              <li>С adblock или без интернет играта работи нормално, просто без реклами.</li>
+              <li>Google решава кога реално да покаже реклама — понякога след брояча няма реклама и нивото тръгва веднага.</li>
+            </ul>
+            <p class="hint">Тестов режим: рекламите са примерни (mock), нищо не се праща към Google.</p>
+          </div>
+          <button id="btnInfoBack">← Назад</button>
         </div>
 
         <div id="overlay" class="screen">

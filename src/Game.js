@@ -48,6 +48,10 @@ const screenMenu = document.getElementById("screenMenu");
 const btnPlay = document.getElementById("btnPlay");
 const btnSound = document.getElementById("btnSound");
 
+const screenInfo = document.getElementById("screenInfo");
+const btnInfo = document.getElementById("btnInfo");
+const btnInfoBack = document.getElementById("btnInfoBack");
+
 const overlay = document.getElementById("overlay");
 const overlayText = document.getElementById("overlayText");
 const overlaySub = document.getElementById("overlaySub");
@@ -147,6 +151,7 @@ btnSound.addEventListener("click", () => {
 function showScreen(name) {
   screenLoading.style.display = name === "loading" ? "flex" : "none";
   screenMenu.style.display = name === "menu" ? "flex" : "none";
+  screenInfo.style.display = name === "info" ? "flex" : "none";
 }
 
 function showOverlay(
@@ -547,6 +552,10 @@ btnMenu.addEventListener("click", () => {
   state = State.MENU;
   showScreen("menu");
 });
+
+// Инфо екран за рекламите — достъпен само от менюто, state остава MENU.
+btnInfo.addEventListener("click", () => showScreen("info"));
+btnInfoBack.addEventListener("click", () => showScreen("menu"));
 
 // -----------------------------------------------------------------------------
 // Loading screen — реален preload на асетите
