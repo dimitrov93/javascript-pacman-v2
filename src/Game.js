@@ -613,7 +613,10 @@ function preloadAssets(onProgress) {
 }
 
 // -----------------------------------------------------------------------------
-// Boot: preload → configure → PLACEMENT preroll → меню
+// Boot: preload → configure → меню.
+// Без preroll при зареждане — първата реклама е interstitial 'start' при
+// „Играй" (Google placement за старт на игра). По-добро първо впечатление,
+// менюто идва веднага.
 // -----------------------------------------------------------------------------
 function toMenu() {
   if (state !== State.LOADING) return;
@@ -638,17 +641,12 @@ preloadAssets((progress) => {
 }).then(() => {
   Ads.configure({
     sound: "on",
-    onReady: () => {
-      Ads.preroll({
-        name: "pacman-preroll",
-        done: toMenu, // adBreakDone идва винаги, дори без реклама
-      });
-    },
+    onReady: toMenu,
   });
 });
 
 // Последна защита: каквото и да се обърка в ad стека, менюто се появява.
-setTimeout(toMenu, 8000);
+setTimeout(toMenu, 5000);
 
 // Дев инструменти: отвори game.html?debug за достъп от конзолата.
 if (new URLSearchParams(location.search).has("debug")) {
