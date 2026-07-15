@@ -1,18 +1,22 @@
-// src/ads.js — PROTOTYPE A (spec: own-games-adtech)
+// src/ads.js — LupyAds shim, Track A + Track B (spec: own-games-adtech)
 // -----------------------------------------------------------------------------
-// LupyAds shim, вариант A: рекламата се РЕНДЕРИРА ВЪТРЕ в frame-а.
-// Родителят (порталът) не участва в рендването — получава само контракта:
+// Играта НЕ знае и не я интересува къде се рендерира рекламата. Изборът на
+// track идва от портала през lupy:config:
 //
-//   frame → parent:  lupy:ready, lupy:ad-break-request, lupy:event (телеметрия)
-//   parent → frame:  lupy:config, lupy:tcf-consent
+//   adConfig.mode === "portal"  → TRACK B: порталът рендерира. Играта праща
+//     lupy:ad-break-request и реагира на ad-break-start/end, reward-granted,
+//     ad-error. Google изобщо не участва.
+//   иначе                       → TRACK A: рекламата се рендерира in-frame.
+//     Моторът засега е Google adBreak (test mode) — държи мястото на
+//     IMA/GPT/prebid. Standalone (без портал) винаги е Track A.
 //
-// Рекламният "мотор" вътре засега е Google adBreak (test mode) — държи
-// мястото на IMA/GPT/prebid, които спецът иска да се тестват. Смяната на
-// мотора пипа САМО този файл; Game.js говори през същите функции.
+//   frame → parent:  lupy:ready, lupy:ad-break-request, lupy:event
+//   parent → frame:  lupy:config, lupy:tcf-consent, lupy:ad-break-start,
+//                    lupy:ad-break-end, lupy:reward-granted, lupy:ad-error
 //
-// Правило номер едно остава: играта НИКОГА не спира да работи заради
-// реклами — нито при липсващ SDK, нито при липсващ портал, нито при
-// увиснал ad break (failsafe 8 s по спеца).
+// Правило номер едно: играта НИКОГА не спира да работи заради реклами —
+// нито без SDK, нито без портал, нито при увиснал break (failsafe 8 s).
+// Game.js говори само през configure/interstitial/rewarded — не се пипа.
 // -----------------------------------------------------------------------------
 import * as Bus from "./lupy-bus.js";
 
@@ -26,23 +30,86 @@ if (!hasSdk) {
 // приключваме го принудително и играта продължава.
 const AD_TIMEOUT_MS = 8000;
 
-// Получени от портала при handshake (Prototype A ги ползва информативно;
-// при IMA/GPT мотор adConfig ще носи VAST tag / ad unit кодове).
+// Получени от портала при handshake.
 let portalConfig = null;
 let tcfConsent = null;
+
+// TRACK B: текущият чакащ/активен break, воден от портала.
+let portalBreak = null;
+
+function isPortalMode() {
+  return portalConfig?.adConfig?.mode === "portal";
+}
 
 Bus.onMessage((type, payload) => {
   if (type === "lupy:config") {
     const firstConfig = portalConfig === null;
     portalConfig = payload;
     if (firstConfig) {
-      telemetry("config_received", { publisherId: payload.publisherId });
+      telemetry("config_received", {
+        publisherId: payload.publisherId,
+        mode: payload.adConfig?.mode ?? "in-frame",
+      });
     }
-  } else if (type === "lupy:tcf-consent") {
+    return;
+  }
+
+  if (type === "lupy:tcf-consent") {
     tcfConsent = payload;
     telemetry("consent_received", { gdprApplies: payload.gdprApplies });
+    return;
+  }
+
+  // --- TRACK B lifecycle от портала -----------------------------------------
+  if (!portalBreak || payload.breakId !== portalBreak.breakId) return;
+
+  if (type === "lupy:ad-break-start") {
+    portalBreak.started = true;
+    clearTimeout(portalBreak.waitTimer);
+    portalBreak.beforeAd();
+  } else if (type === "lupy:reward-granted") {
+    portalBreak.rewarded = true;
+    portalBreak.onReward();
+  } else if (type === "lupy:ad-break-end") {
+    finishPortalBreak(portalBreak.rewarded ? "viewed" : "shown");
+  } else if (type === "lupy:ad-error") {
+    // Играта ЗАДЪЛЖИТЕЛНО продължава при грешка от портала.
+    finishPortalBreak(payload.reason ?? "error");
   }
 });
+
+function finishPortalBreak(status) {
+  const brk = portalBreak;
+  if (!brk) return;
+  portalBreak = null;
+  clearTimeout(brk.waitTimer);
+  if (brk.started) {
+    brk.afterAd();
+  }
+  brk.done(status);
+}
+
+// Общ Track B поток: заявка към портала + failsafe, ако той не отговори.
+function requestPortalBreak({ type, placement, beforeAd, afterAd, onReward, done }) {
+  const breakId = Bus.uuid();
+
+  portalBreak = {
+    breakId,
+    beforeAd,
+    afterAd,
+    onReward,
+    done,
+    started: false,
+    rewarded: false,
+    waitTimer: setTimeout(() => {
+      telemetry("ad_error", { breakId, reason: "portal-timeout" });
+      finishPortalBreak("timeout");
+    }, AD_TIMEOUT_MS),
+  };
+
+  Bus.send("lupy:ad-break-request", { breakId, type, placement });
+  telemetry("ad_break_requested", { breakId, type, placement, track: "B" });
+}
 
 function telemetry(name, data = {}) {
   Bus.send("lupy:event", { name, data });
@@ -165,6 +232,12 @@ export function interstitial({
   afterAd = () => {},
   done = () => {},
 } = {}) {
+  // TRACK B: порталът рендерира — никакъв Google.
+  if (isPortalMode()) {
+    requestPortalBreak({ type: "interstitial", placement: name, beforeAd, afterAd, onReward: () => {}, done });
+    return;
+  }
+
   const brk = openBreak({ type: "interstitial", placement: name, beforeAd, afterAd, done });
 
   if (!hasSdk) {
@@ -194,6 +267,16 @@ export function rewarded({
   onReward = () => {},
   done = () => {},
 } = {}) {
+  // TRACK B: офертата се показва веднага; заявката тръгва чак при клик.
+  // Ако порталът няма реклама (no-fill) → done !== 'viewed' → играта
+  // показва само "Нова игра", както при Track A dismissed.
+  if (isPortalMode()) {
+    onOffer(() => {
+      requestPortalBreak({ type: "rewarded", placement: name, beforeAd, afterAd, onReward, done });
+    });
+    return;
+  }
+
   const brk = openBreak({ type: "rewarded", placement: name, beforeAd, afterAd, done });
 
   if (!hasSdk) {
