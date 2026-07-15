@@ -5,30 +5,73 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="stylesheet" href="styles/style.css" />
-    <title>Pac-Man</title>
+    <title>Pac-Man · LupyAds Prototype A</title>
 
     <!-- ===================================================================
-         Началната страница НЕ зарежда рекламния SDK. Играта (game.html)
-         живее в <iframe> и зарежда SDK-то вътре в себе си — затова
-         preroll/interstitial/rewarded покриват само рамката на играта.
+         PROTOTYPE A — портал mock (spec: own-games-adtech).
+
+         Тази страница играе ролята на lupygames.com портала:
+           - валидира origin на всяко съобщение от играта;
+           - при lupy:ready праща lupy:config + lupy:tcf-consent;
+           - логва целия трафик по контракта в панела под играта.
+
+         Рекламите се РЕНДЕРИРАТ ВЪТРЕ в frame-а (Prototype A) — порталът
+         само наблюдава. Страницата НЕ зарежда рекламен SDK.
          =================================================================== -->
 
     <style>
       body {
         flex-direction: column;
         align-items: center;
+        overflow-y: auto;
       }
 
       /* Рамката на играта: 13×11 тайла по 32px = 416×352 canvas
-         + score ред отгоре. Рекламите се показват само вътре в нея.
-         Без border и с прозрачен фон — изглежда като canvas директно
-         върху страницата. */
+         + score ред отгоре. Рекламите се показват само вътре в нея. */
       #gameFrame {
         width: 448px;
         height: 460px;
         border: 0;
         background: transparent;
+        flex-shrink: 0;
       }
+
+      /* Живият log на lupy:* контракта */
+      #busPanel {
+        width: 640px;
+        max-width: 92vw;
+        margin: 8px 0 24px;
+        background: #14171d;
+        border: 1px solid #2a2f3a;
+        border-radius: 6px;
+        color: #e6ebf2;
+        font: 400 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+
+      #busPanel summary {
+        padding: 8px 12px;
+        cursor: pointer;
+        font: 600 13px/1 system-ui, sans-serif;
+        color: #ffd400;
+      }
+
+      #busLog {
+        max-height: 220px;
+        overflow-y: auto;
+        margin: 0;
+        padding: 4px 12px 10px;
+        list-style: none;
+      }
+
+      #busLog li {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      #busLog .out { color: #7fb5ff; }   /* portal → game */
+      #busLog .in  { color: #8ce99a; }   /* game → portal */
+      #busLog .evt { color: #9aa4b2; }   /* телеметрия */
     </style>
   </head>
 
@@ -36,5 +79,80 @@
     <h1>Pac-Man</h1>
 
     <iframe id="gameFrame" src="game.html" title="Pac-Man"></iframe>
+
+    <details id="busPanel" open>
+      <summary>LupyAds контракт — живи съобщения (Prototype A)</summary>
+      <ul id="busLog"></ul>
+    </details>
+
+    <script>
+      // Портал mock — parent страната на контракта.
+      (function () {
+        const frame = document.getElementById("gameFrame");
+        const logEl = document.getElementById("busLog");
+
+        // Играта се сервира от същия host тук; в production ще е
+        // https://games.lupygames.com — само този ред се сменя.
+        const GAME_ORIGIN = new URL(frame.src, location.href).origin;
+
+        const MAX_LOG_LINES = 60;
+
+        function log(cls, arrow, type, payload) {
+          const li = document.createElement("li");
+          li.className = cls;
+          li.textContent = `${arrow} ${type}  ${JSON.stringify(payload)}`;
+          logEl.appendChild(li);
+          while (logEl.children.length > MAX_LOG_LINES) {
+            logEl.removeChild(logEl.firstChild);
+          }
+          logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        function send(type, payload = {}) {
+          const msg = { v: 1, type, id: crypto.randomUUID(), payload };
+          // Изричен targetOrigin — никога "*".
+          frame.contentWindow.postMessage(msg, GAME_ORIGIN);
+          log("out", "→", type, payload);
+        }
+
+        function validEnvelope(d) {
+          return (
+            d != null &&
+            d.v === 1 &&
+            typeof d.type === "string" &&
+            d.type.startsWith("lupy:") &&
+            typeof d.id === "string" &&
+            typeof d.payload === "object" &&
+            d.payload !== null
+          );
+        }
+
+        window.addEventListener("message", (event) => {
+          // Security по спеца: origin allowlist ПРЕДИ всичко останало.
+          if (event.origin !== GAME_ORIGIN) return;
+          if (event.source !== frame.contentWindow) return;
+          if (!validEnvelope(event.data)) return;
+
+          const { type, payload } = event.data;
+          log(type === "lupy:event" ? "evt" : "in", "←", type, payload);
+
+          if (type === "lupy:ready") {
+            // Handshake: конфигурацията на издателя + consent състоянието.
+            // При Prototype A adConfig ще носи VAST tag / GAM кодове, когато
+            // моторът в frame-а стане IMA/GPT; за adBreak е информативен.
+            send("lupy:config", {
+              publisherId: "lupy-dev-portal",
+              formats: ["interstitial", "rewarded"],
+              adConfig: { backend: "adbreak-test" },
+              branding: {},
+            });
+            send("lupy:tcf-consent", {
+              tcString: "DEV.TEST.CONSENT",
+              gdprApplies: false,
+            });
+          }
+        });
+      })();
+    </script>
   </body>
 </html>

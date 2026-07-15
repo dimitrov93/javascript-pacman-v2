@@ -1,25 +1,69 @@
-// src/ads.js
+// src/ads.js — PROTOTYPE A (spec: own-games-adtech)
 // -----------------------------------------------------------------------------
-// Тънък wrapper около Google H5 Games Ads (Ad Placement API).
+// LupyAds shim, вариант A: рекламата се РЕНДЕРИРА ВЪТРЕ в frame-а.
+// Родителят (порталът) не участва в рендването — получава само контракта:
 //
-// Правило номер едно: играта НИКОГА не спира да работи заради реклами.
-// Ако SDK-то липсва (adblock, блокирана мрежа, неодобрен акаунт), всички
-// функции тук стават no-op и извикват своя done() веднага. Реален процент
-// от трафика ви е с adblock — те трябва да могат да играят.
+//   frame → parent:  lupy:ready, lupy:ad-break-request, lupy:event (телеметрия)
+//   parent → frame:  lupy:config, lupy:tcf-consent
+//
+// Рекламният "мотор" вътре засега е Google adBreak (test mode) — държи
+// мястото на IMA/GPT/prebid, които спецът иска да се тестват. Смяната на
+// мотора пипа САМО този файл; Game.js говори през същите функции.
+//
+// Правило номер едно остава: играта НИКОГА не спира да работи заради
+// реклами — нито при липсващ SDK, нито при липсващ портал, нито при
+// увиснал ad break (failsafe 8 s по спеца).
 // -----------------------------------------------------------------------------
+import * as Bus from "./lupy-bus.js";
 
 const hasSdk = typeof window.adBreak === "function";
 
 if (!hasSdk) {
-  console.warn("[ads] Ad Placement API липсва — играта върви без реклами.");
+  console.warn("[ads] Ad SDK липсва — играта върви без реклами.");
+}
+
+// Failsafe по спеца: ако ad break-ът не даде признак на живот за 8 s,
+// приключваме го принудително и играта продължава.
+const AD_TIMEOUT_MS = 8000;
+
+// Получени от портала при handshake (Prototype A ги ползва информативно;
+// при IMA/GPT мотор adConfig ще носи VAST tag / ad unit кодове).
+let portalConfig = null;
+let tcfConsent = null;
+
+Bus.onMessage((type, payload) => {
+  if (type === "lupy:config") {
+    portalConfig = payload;
+    telemetry("config_received", { publisherId: payload.publisherId });
+  } else if (type === "lupy:tcf-consent") {
+    tcfConsent = payload;
+    telemetry("consent_received", { gdprApplies: payload.gdprApplies });
+  }
+});
+
+function telemetry(name, data = {}) {
+  Bus.send("lupy:event", { name, data });
+}
+
+export function getPortalConfig() {
+  return portalConfig;
+}
+
+export function getConsent() {
+  return tcfConsent;
 }
 
 /**
- * Инициализира API-то. Извиква onReady(), когато adBreak() е готов.
- * onReady() НЕ е гарантиран от Google → винаги има timeout, иначе играта
- * може изобщо да не тръгне.
+ * Инициализация: обявява lupy:ready на портала, вдига ad SDK-то.
+ * onReady() НЕ е гарантиран от SDK-то → винаги има timeout.
  */
 export function configure({ sound = "on", onReady = () => {} } = {}) {
+  Bus.send("lupy:ready");
+  telemetry("session_start", {
+    embedded: Bus.isEmbedded(),
+    page: location.pathname,
+  });
+
   if (!hasSdk) {
     onReady();
     return;
@@ -38,29 +82,59 @@ export function configure({ sound = "on", onReady = () => {} } = {}) {
 }
 
 /**
- * Preroll — реклама преди играта да е заредила UI-а си.
- * done() се извиква ВИНАГИ, дори когато няма реклама.
+ * Общ скелет за един ad break: заявка към портала, failsafe, guard срещу
+ * двойно приключване. Връща помощници, които конкретният формат ползва.
  */
-export function preroll({ name = "preroll", done = () => {} } = {}) {
-  if (!hasSdk) {
-    done("noSdk");
-    return;
+function openBreak({ type, placement, beforeAd, afterAd, done }) {
+  const breakId = Bus.uuid();
+
+  Bus.send("lupy:ad-break-request", { breakId, type, placement });
+  telemetry("ad_break_requested", { breakId, type, placement });
+
+  let finished = false;
+  let inAd = false;
+
+  // Failsafe: маха се щом рекламата даде признак на живот (beforeAd) или
+  // приключи нормално. Не бива да тече ПО ВРЕМЕ на реклама — потребителят
+  // може легитимно да я гледа по-дълго от 8 s.
+  const failsafe = setTimeout(() => {
+    telemetry("ad_error", { breakId, reason: "timeout" });
+    finish("timeout");
+  }, AD_TIMEOUT_MS);
+
+  const onAdStarted = () => {
+    clearTimeout(failsafe);
+    inAd = true;
+    telemetry("ad_started", { breakId, type });
+    beforeAd();
+  };
+
+  const onAdEnded = () => {
+    inAd = false;
+    telemetry("ad_ended", { breakId, type });
+    afterAd();
+  };
+
+  function finish(status) {
+    if (finished) return;
+    finished = true;
+    clearTimeout(failsafe);
+    if (inAd) {
+      // afterAd() не дойде от SDK-то — играта е мутната/паузирана → насила.
+      onAdEnded();
+    }
+    telemetry("ad_break_done", { breakId, type, status });
+    done(status);
   }
 
-  window.adBreak({
-    type: "preroll",
-    name,
-    adBreakDone: (info) => done(info.breakStatus),
-  });
+  const disarmFailsafe = () => clearTimeout(failsafe);
+
+  return { breakId, onAdStarted, onAdEnded, finish, disarmFailsafe };
 }
 
 /**
  * Interstitial — пълноекранна реклама на естествен преход.
- * type: 'next' (между нива) | 'pause' | 'browse' | 'start'
- *
- * Внимание: beforeAd/afterAd се извикват САМО ако има реклама. Ако разчитате
- * на afterAd да размутите звука, при 'frequencyCapped' играта остава мутната
- * завинаги. Затова тук има защита в adBreakDone.
+ * type: 'next' | 'start' | 'pause' | 'browse'
  */
 export function interstitial({
   type = "next",
@@ -69,50 +143,26 @@ export function interstitial({
   afterAd = () => {},
   done = () => {},
 } = {}) {
+  const brk = openBreak({ type: "interstitial", placement: name, beforeAd, afterAd, done });
+
   if (!hasSdk) {
-    done("noSdk");
+    telemetry("ad_error", { breakId: brk.breakId, reason: "noSdk" });
+    brk.finish("noSdk");
     return;
   }
-
-  let inAd = false;
 
   window.adBreak({
     type,
     name,
-    beforeAd: () => {
-      inAd = true;
-      beforeAd();
-    },
-    afterAd: () => {
-      inAd = false;
-      afterAd();
-    },
-    adBreakDone: (info) => {
-      if (inAd) {
-        // afterAd() не е дошъл, но играта е паузирана — размутваме насила.
-        inAd = false;
-        afterAd();
-      }
-      done(info.breakStatus);
-    },
+    beforeAd: brk.onAdStarted,
+    afterAd: brk.onAdEnded,
+    adBreakDone: (info) => brk.finish(info.breakStatus),
   });
 }
 
 /**
  * Rewarded — доброволна реклама срещу награда.
- *
- * Потокът е:
- *   beforeReward(showAdFn) → ти показваш бутон → играчът кликва → showAdFn()
- *   → beforeAd() → [реклама] → adViewed() ИЛИ adDismissed() → afterAd()
- *   → adBreakDone()
- *
  * КРИТИЧНО: наградата се дава САМО в onReward (= adViewed).
- * Ако я дадете в adBreakDone без проверка на breakStatus, играчите ще я
- * вземат, като затворят рекламата на секунда едно.
- *
- * Ако beforeReward изобщо не се извика → няма rewarded реклама налична.
- * Тогава идва само done() със статус 'notReady' / 'noAdPreloaded' и играта
- * трябва да продължи без наградата.
  */
 export function rewarded({
   name = "reward",
@@ -122,35 +172,63 @@ export function rewarded({
   onReward = () => {},
   done = () => {},
 } = {}) {
+  const brk = openBreak({ type: "rewarded", placement: name, beforeAd, afterAd, done });
+
   if (!hasSdk) {
-    done("noSdk");
+    telemetry("ad_error", { breakId: brk.breakId, reason: "noSdk" });
+    brk.finish("noSdk");
     return;
   }
-
-  let inAd = false;
 
   window.adBreak({
     type: "reward",
     name,
-    beforeReward: (showAdFn) => onOffer(showAdFn),
-    beforeAd: () => {
-      inAd = true;
-      beforeAd();
+    beforeReward: (showAdFn) => {
+      // Оферта има → failsafe-ът не важи, играчът решава кога (и дали).
+      brk.disarmFailsafe();
+      telemetry("reward_offered", { breakId: brk.breakId });
+      onOffer(showAdFn);
     },
-    adViewed: () => onReward(),
+    beforeAd: brk.onAdStarted,
+    adViewed: () => {
+      telemetry("reward_granted", { breakId: brk.breakId });
+      onReward();
+    },
     adDismissed: () => {
+      telemetry("reward_dismissed", { breakId: brk.breakId });
       /* гледал е недостатъчно — НИКАКВА награда */
     },
-    afterAd: () => {
-      inAd = false;
-      afterAd();
-    },
-    adBreakDone: (info) => {
-      if (inAd) {
-        inAd = false;
-        afterAd();
-      }
-      done(info.breakStatus);
-    },
+    afterAd: brk.onAdEnded,
+    adBreakDone: (info) => brk.finish(info.breakStatus),
   });
 }
+
+// -----------------------------------------------------------------------------
+// Spec-shaped promise API (LupyAds) — тънки обвивки върху горните функции.
+// Изложено и на window за инспекция/тестове от конзолата.
+// -----------------------------------------------------------------------------
+export const LupyAds = {
+  requestInterstitial(placement) {
+    return new Promise((resolve) => {
+      interstitial({ name: placement, done: () => resolve() });
+    });
+  },
+
+  requestRewarded(placement, { onOffer, beforeAd, afterAd } = {}) {
+    return new Promise((resolve) => {
+      let rewardedFlag = false;
+      rewarded({
+        name: placement,
+        onOffer,
+        beforeAd,
+        afterAd,
+        onReward: () => {
+          rewardedFlag = true;
+        },
+        done: () => resolve({ rewarded: rewardedFlag }),
+      });
+    });
+  },
+};
+
+window.LupyAds = LupyAds;
