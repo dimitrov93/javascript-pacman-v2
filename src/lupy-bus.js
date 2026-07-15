@@ -18,6 +18,7 @@ const ALLOWED_PARENT_ORIGINS = [
   ...new Set([
     window.location.origin, // same-origin embed (локален dev, GitHub Pages)
     "http://localhost:8080",
+    "http://localhost:3000", // портал dev (lupygames frontend)
     "https://dimitrov93.github.io",
     "https://lupygames.com",
     "https://www.lupygames.com",
