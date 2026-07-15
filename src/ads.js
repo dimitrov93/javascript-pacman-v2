@@ -33,8 +33,11 @@ let tcfConsent = null;
 
 Bus.onMessage((type, payload) => {
   if (type === "lupy:config") {
+    const firstConfig = portalConfig === null;
     portalConfig = payload;
-    telemetry("config_received", { publisherId: payload.publisherId });
+    if (firstConfig) {
+      telemetry("config_received", { publisherId: payload.publisherId });
+    }
   } else if (type === "lupy:tcf-consent") {
     tcfConsent = payload;
     telemetry("consent_received", { gdprApplies: payload.gdprApplies });
@@ -43,6 +46,25 @@ Bus.onMessage((type, payload) => {
 
 function telemetry(name, data = {}) {
   Bus.send("lupy:event", { name, data });
+}
+
+// Порталът може да закачи listener-а си СЛЕД като frame-ът е зареден
+// (бавна hydration) — единичен lupy:ready се губи. Повтаряме анонса,
+// докато не дойде lupy:config, с таван да не спамим вечно.
+function announceReadyUntilConfigured() {
+  if (!Bus.isEmbedded()) return;
+
+  let attempts = 0;
+  const MAX_ATTEMPTS = 15;
+
+  Bus.send("lupy:ready");
+  const timer = setInterval(() => {
+    if (portalConfig || ++attempts >= MAX_ATTEMPTS) {
+      clearInterval(timer);
+      return;
+    }
+    Bus.send("lupy:ready");
+  }, 1000);
 }
 
 export function getPortalConfig() {
@@ -58,7 +80,7 @@ export function getConsent() {
  * onReady() НЕ е гарантиран от SDK-то → винаги има timeout.
  */
 export function configure({ sound = "on", onReady = () => {} } = {}) {
-  Bus.send("lupy:ready");
+  announceReadyUntilConfigured();
   telemetry("session_start", {
     embedded: Bus.isEmbedded(),
     page: location.pathname,
